@@ -1,0 +1,55 @@
+name: Build and push ARTEX image
+
+# Public repository => GitHub Actions minutes are free.
+# Builds natively on arm64 (the Coolify host is Oracle Ampere / aarch64).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: artex-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ghcr.io/sourabhjagga/artex:v0.7.0
+            ghcr.io/sourabhjagga/artex:latest
+          build-args: |
+            ARTEX_VERSION=v0.7.0
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify pushed image
+        run: |
+          docker pull ghcr.io/sourabhjagga/artex:v0.7.0
+          docker run --rm --entrypoint /bin/sh ghcr.io/sourabhjagga/artex:v0.7.0 \
+            -c 'test -x /app/artex && echo "IMAGE_OK: /app/artex present"'

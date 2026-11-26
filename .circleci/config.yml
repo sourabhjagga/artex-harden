@@ -1,0 +1,52 @@
+# Fallback image build (use if GitHub Actions is unavailable).
+# Proven pattern from sourabhjagga/latest-gpu-vista-complete:
+#   native arm64 machine, GHCR login via GHCR_TOKEN (CircleCI project env), buildx push.
+# NOTE: ar.large is used (not arm.medium) because ARTEX's image is much larger
+#       (bbot + chromium + playwright + nuclei templates) and may OOM on 8 GB.
+version: 2.1
+
+jobs:
+  build-image:
+    machine:
+      image: ubuntu-2204:2024.04.2
+    resource_class: arm.large
+    steps:
+      - checkout
+
+      - run:
+          name: Login to GHCR
+          command: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - run:
+          name: Set up Docker Buildx
+          command: |
+            docker buildx create --name artex-builder --driver docker-container --use
+            docker buildx inspect --bootstrap
+
+      - run:
+          name: Build and push (linux/arm64)
+          no_output_timeout: 30m
+          command: |
+            REG="ghcr.io/sourabhjagga"
+            CI_SHA="${CIRCLE_SHA1:0:7}"
+            docker buildx build --platform linux/arm64 --push \
+              --build-arg ARTEX_VERSION=v0.7.0 \
+              -t "${REG}/artex:v0.7.0" \
+              -t "${REG}/artex:latest" \
+              -t "${REG}/artex:${CI_SHA}" \
+              -f Dockerfile .
+
+      - run:
+          name: Verify image
+          command: |
+            docker pull ghcr.io/sourabhjagga/artex:v0.7.0
+            docker run --rm --entrypoint /bin/sh ghcr.io/sourabhjagga/artex:v0.7.0 \
+              -c 'test -x /app/artex && echo "IMAGE_OK: /app/artex present"'
+
+workflows:
+  build:
+    jobs:
+      - build-image:
+          filters:
+            branches:
+              only: main
